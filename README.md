@@ -37,7 +37,7 @@ sandbox.
 ## Scoring (reference)
 
 Primary metric: annualized `MPPM(gamma = 10)` over daily splits.
-Hard gates: `status != "gone"`, `complete == true` on deadline,
+Hard gates: `status != \"gone\"`, `complete == true` on deadline,
 `pre_window_fills == 0`, `out_of_class_fills == 0`, `window_fills >= 10`,
 `tagged_orders / orders_accepted >= 0.80`.
 
