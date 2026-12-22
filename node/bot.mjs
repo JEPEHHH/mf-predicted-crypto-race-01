@@ -28,35 +28,35 @@ const COMMIT8_RE = /^[0-9a-f]{8}$/i;
 const ASSET_CLASS = 'crypto';
 const TIME_IN_FORCE = 'gtc';
 
-function requiredEnv(names) {
-  for (const name of names) {
-    const val = process.env[name]?.trim();
-    if (val) return val;
+function envOrThrow(...names) {
+  for (const n of names) {
+    const v = (process.env[n] ?? '').trim();
+    if (v) return v;
   }
   throw new Error(`Missing required environment variable: ${names.join(' or ')}`);
 }
 
-async function apiJson(baseUrl, apiKey, path, init = {}) {
-  const url = `${baseUrl.replace(/\/+$/, '')}${path}`;
+async function fetchJson(base, key, path, opts = {}) {
+  const url = base.replace(/\/+$/, '') + path;
   const res = await fetch(url, {
-    ...init,
+    ...opts,
     headers: {
       accept: 'application/json',
       'content-type': 'application/json',
-      authorization: `Bearer ${apiKey}`,
-      ...(init.headers ?? {}),
+      authorization: `Bearer ${key}`,
+      ...(opts.headers ?? {}),
     },
   });
-  const body = await res.text();
+  const text = await res.text();
   if (!res.ok) {
-    throw new Error(`HTTP ${res.status} ${path}: ${body.slice(0, 400)}`);
+    throw new Error(`HTTP ${res.status} ${path}: ${text.slice(0, 400)}`);
   }
-  return JSON.parse(body);
+  return JSON.parse(text);
 }
 
 function parseReferencePrices() {
   const out = new Map();
-  const raw = process.env.REFERENCE_PRICES?.trim();
+  const raw = (process.env.REFERENCE_PRICES ?? '').trim();
   if (!raw) return out;
   if (raw.startsWith('{')) {
     const parsed = JSON.parse(raw);
@@ -112,8 +112,8 @@ function computeSignal(closes) {
 
 async function step(state) {
   const [account, posList] = await Promise.all([
-    apiJson(state.baseUrl, state.apiKey, '/v1/account'),
-    apiJson(state.baseUrl, state.apiKey, '/v1/positions'),
+    fetchJson(state.baseUrl, state.apiKey, '/v1/account'),
+    fetchJson(state.baseUrl, state.apiKey, '/v1/positions'),
   ]);
   const equity = Number(account.equity ?? 0);
   if (!Number.isFinite(equity) || equity <= 0) {
@@ -175,7 +175,7 @@ async function step(state) {
       };
     }
 
-    const accepted = await apiJson(state.baseUrl, state.apiKey, '/v1/orders', {
+    const accepted = await fetchJson(state.baseUrl, state.apiKey, '/v1/orders', {
       method: 'POST',
       body: JSON.stringify(orderRequest),
     });
@@ -187,9 +187,9 @@ async function step(state) {
 }
 
 async function main() {
-  const baseUrl = process.env.PREDICTED_API_URL?.trim() || process.env.CT_API_URL?.trim() || 'https://api.predicted.gg';
-  const apiKey = requiredEnv(['CT_API_KEY']);
-  const commit8 = requiredEnv(['RACE_COMMIT8']).toLowerCase();
+  const baseUrl = (process.env.PREDICTED_API_URL ?? process.env.CT_API_URL ?? 'https://api.predicted.gg').trim() || 'https://api.predicted.gg';
+  const apiKey = envOrThrow('CT_API_KEY');
+  const commit8 = envOrThrow('RACE_COMMIT8').toLowerCase();
   if (!COMMIT8_RE.test(commit8)) {
     throw new Error('RACE_COMMIT8 must be exactly 8 hex characters from your submitted commit SHA');
   }

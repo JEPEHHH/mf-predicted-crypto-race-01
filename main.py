@@ -1,28 +1,36 @@
-"""Sandbox entrypoint for predicted-crypto-race-01 (program/v1, Python 3.13, stdlib only).
+"""Sandbox entrypoint for predicted-crypto-race-01 (Python stdlib only).
 
-Copies PREDICTED.json from the repository root (/bot) to /output/PREDICTED.json.
-Live trading runs on your own infrastructure using starter/python/main.py or starter/node/bot.mjs;
-this sandbox runs with no network and env_secrets: false.
+Deterministic, offline, no network, no secrets: copies PREDICTED.json from the
+repository root (MAKEFUN_BOT_DIR, default /bot) into MAKEFUN_OUTPUT_DIR
+(default /output). Standard library only — no third-party dependencies.
 """
 
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import shutil
 import sys
+from pathlib import Path
+
+
+def resolve_dirs() -> tuple[Path, Path]:
+    bot_dir = Path(os.environ.get("MAKEFUN_BOT_DIR", "/bot")).resolve()
+    out_dir = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")).resolve()
+    return bot_dir, out_dir
 
 
 def main() -> int:
-    bot_dir = Path(os.environ.get("MAKEFUN_BOT_DIR", "/bot"))
-    output_dir = Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
-    output_dir.mkdir(parents=True, exist_ok=True)
+    bot_dir, out_dir = resolve_dirs()
+    out_dir.mkdir(parents=True, exist_ok=True)
     src = bot_dir / "PREDICTED.json"
-    dst = output_dir / "PREDICTED.json"
+    dst = out_dir / "PREDICTED.json"
+    if not src.is_file():
+        print(f"PREDICTED.json not found under {bot_dir}", file=sys.stderr)
+        return 1
     try:
         shutil.copyfile(src, dst)
     except OSError as exc:
-        print(f"PREDICTED.json could not be copied from {bot_dir}: {exc}", file=sys.stderr)
+        print(f"could not copy {src} -> {dst}: {exc}", file=sys.stderr)
         return 1
     return 0
 

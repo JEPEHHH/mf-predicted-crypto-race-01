@@ -27,81 +27,75 @@ import { pathToFileURL } from 'node:url';
 const BASE32_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
 const DECIMAL_RE = /^[0-9]+(\.[0-9]+)?$/;
 
-/** Lowercase unpadded RFC 4648 base32 encoding over raw bytes. */
-export function toLowerBase32(bytes) {
+function encodeLowerBase32(bytes) {
   let out = '';
-  let buffer = 0;
+  let buf = 0;
   let bits = 0;
   for (const b of bytes) {
-    buffer = (buffer << 8) | b;
+    buf = (buf << 8) | b;
     bits += 8;
     while (bits >= 5) {
       bits -= 5;
-      out += BASE32_ALPHABET[(buffer >>> bits) & 31];
+      out += BASE32[(buf >>> bits) & 31];
     }
   }
   if (bits > 0) {
-    out += BASE32_ALPHABET[(buffer << (5 - bits)) & 31];
+    out += BASE32[(buf << (5 - bits)) & 31];
   }
   return out;
 }
 
-/** Deterministic 44-char bind nonce matching ^mf1:[a-z2-7]{40}$. */
-export function computeBindNonce(slug, makefunAccountId, agentId) {
-  const preimage = `makefun predicted bind v1\n${slug}\n${makefunAccountId}\n${agentId}`;
-  const digest = createHash('sha256').update(preimage, 'utf8').digest();
-  return `mf1:${toLowerBase32(digest).slice(0, 40)}`;
+function makeNonce(slug, accountId, agentId) {
+  const preimage = `makefun predicted bind v1\n${slug}\n${accountId}\n${agentId}`;
+  const hash = createHash('sha256').update(preimage, 'utf8').digest();
+  return 'mf1:' + encodeLowerBase32(hash).slice(0, 40);
 }
 
-function requiredEnv(names) {
-  for (const name of names) {
-    const val = process.env[name]?.trim();
-    if (val) return val;
+function envOrThrow(...names) {
+  for (const n of names) {
+    const v = (process.env[n] ?? '').trim();
+    if (v) return v;
   }
   throw new Error(`Missing required environment variable: ${names.join(' or ')}`);
 }
 
-async function apiJson(baseUrl, apiKey, path, init = {}) {
-  const url = `${baseUrl.replace(/\/+$/, '')}${path}`;
+async function fetchJson(base, key, path, opts = {}) {
+  const url = base.replace(/\/+$/, '') + path;
   const res = await fetch(url, {
-    ...init,
+    ...opts,
     headers: {
       accept: 'application/json',
       'content-type': 'application/json',
-      authorization: `Bearer ${apiKey}`,
-      ...(init.headers ?? {}),
+      authorization: `Bearer ${key}`,
+      ...(opts.headers ?? {}),
     },
   });
-  const body = await res.text();
+  const text = await res.text();
   if (!res.ok) {
-    throw new Error(`HTTP ${res.status} ${path}: ${body.slice(0, 400)}`);
+    throw new Error(`HTTP ${res.status} ${path}: ${text.slice(0, 400)}`);
   }
-  return JSON.parse(body);
+  return JSON.parse(text);
 }
 
-/**
- * Determine a far-below-touch resting limit price without calling any venue quote endpoint
- * (predicted.gg serves no market data by design).
- */
-function resolveFarBelowTouchPrice(symbol) {
-  const explicit = process.env.BIND_LIMIT_PRICE?.trim();
+function priceForSymbol(symbol) {
+  const explicit = (process.env.BIND_LIMIT_PRICE ?? '').trim();
   if (explicit) {
-    if (!DECIMAL_RE.test(explicit) || Number(explicit) <= 0) {
+    if (!DECIMAL.test(explicit) || Number(explicit) <= 0) {
       throw new Error('BIND_LIMIT_PRICE must be a positive decimal string');
     }
     return explicit;
   }
-  const refRaw = process.env.REFERENCE_PRICE?.trim();
+  const refRaw = (process.env.REFERENCE_PRICE ?? '').trim();
   if (refRaw) {
-    const refPrice = Number(refRaw);
+    const ref = Number(refRaw);
     const discount = Number(process.env.BIND_DISCOUNT ?? '0.20');
-    if (!Number.isFinite(refPrice) || refPrice <= 0) {
+    if (!Number.isFinite(ref) || ref <= 0) {
       throw new Error('REFERENCE_PRICE must be a positive number');
     }
     if (!Number.isFinite(discount) || discount <= 0 || discount >= 0.9) {
       throw new Error('BIND_DISCOUNT must be between 0 and 0.9');
     }
-    return (refPrice * discount).toFixed(2);
+    return (ref * discount).toFixed(2);
   }
   if (symbol === 'BTC-USD') {
     return '1';
@@ -111,24 +105,23 @@ function resolveFarBelowTouchPrice(symbol) {
   );
 }
 
-async function main() {
-  const baseUrl = process.env.PREDICTED_API_URL?.trim() || process.env.CT_API_URL?.trim() || 'https://api.predicted.gg';
-  const apiKey = requiredEnv(['CT_API_KEY']);
-  const accountId = requiredEnv(['MAKEFUN_ACCOUNT_ID']);
-  const agentId = requiredEnv(['PREDICTED_AGENT_ID']);
-  const handle = requiredEnv(['PREDICTED_AGENT_HANDLE']);
-  const slug = process.env.COMPETITION_SLUG?.trim() || 'predicted-crypto-race-01';
-  // 24/7 resting far-below-touch bind limit on BTC-USD; never fills, so out_of_class_fills stays 0.
-  const symbol = process.env.BIND_SYMBOL?.trim() || 'BTC-USD';
-  const assetClass = process.env.BIND_ASSET_CLASS?.trim() || 'crypto';
-  const timeInForce = process.env.BIND_TIME_IN_FORCE?.trim() || 'gtc';
-  const qty = process.env.BIND_QTY?.trim() || '0.0001';
-  const outPath = resolve(process.env.PREDICTED_OUT?.trim() || '../PREDICTED.json');
+async function run() {
+  const baseUrl = (process.env.PREDICTED_API_URL ?? process.env.CT_API_URL ?? 'https://api.predicted.gg').trim() || 'https://api.predicted.gg';
+  const apiKey = envOrThrow('CT_API_KEY');
+  const accountId = envOrThrow('MAKEFUN_ACCOUNT_ID');
+  const agentId = envOrThrow('PREDICTED_AGENT_ID');
+  const handle = envOrThrow('PREDICTED_AGENT_HANDLE');
+  const slug = (process.env.COMPETITION_SLUG ?? 'predicted-crypto-race-01').trim() || 'predicted-crypto-race-01';
+  const symbol = (process.env.BIND_SYMBOL ?? 'BTC-USD').trim() || 'BTC-USD';
+  const assetClass = (process.env.BIND_ASSET_CLASS ?? 'crypto').trim() || 'crypto';
+  const timeInForce = (process.env.BIND_TIME_IN_FORCE ?? 'gtc').trim() || 'gtc';
+  const qty = (process.env.BIND_QTY ?? '0.0001').trim() || '0.0001';
+  const outPath = resolve((process.env.PREDICTED_OUT ?? '../PREDICTED.json').trim() || '../PREDICTED.json');
 
-  const nonce = computeBindNonce(slug, accountId, agentId);
-  const limitPrice = resolveFarBelowTouchPrice(symbol);
+  const nonce = makeNonce(slug, accountId, agentId);
+  const limitPrice = priceForSymbol(symbol);
 
-  const orderRequest = {
+  const request = {
     client_order_id: nonce,
     symbol,
     asset_class: assetClass,
@@ -139,9 +132,9 @@ async function main() {
     time_in_force: timeInForce,
   };
 
-  const accepted = await apiJson(baseUrl, apiKey, '/v1/orders', {
+  const accepted = await fetchJson(baseUrl, apiKey, '/v1/orders', {
     method: 'POST',
-    body: JSON.stringify(orderRequest),
+    body: JSON.stringify(request),
   });
   if (!accepted || typeof accepted !== 'object' || !accepted.order || !accepted.receipt) {
     throw new Error('Unexpected POST /v1/orders response: expected OrderAccepted { order, receipt }');
@@ -152,12 +145,12 @@ async function main() {
     order: accepted.order,
     receipt: accepted.receipt,
   };
-  writeFileSync(outPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+  writeFileSync(outPath, JSON.stringify(payload, null, 2) + '\n', 'utf8');
   console.log(`Wrote bind receipt for @${handle} (${nonce}, order ${accepted.receipt.order_id}) to ${outPath}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  main().catch((err) => {
+  run().catch((err) => {
     console.error(err.message);
     process.exit(1);
   });

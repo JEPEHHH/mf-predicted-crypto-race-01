@@ -1,12 +1,13 @@
-"""Live crypto trading bot starter for predicted-crypto-race-01 (Python 3.13, stdlib only).
+"""Live crypto trading bot for predicted-crypto-race-01 (Python stdlib only).
 
-Runs on your own infrastructure throughout the 24-hour race window, tagging every order
-with client_order_id "mf1.<commit8>.<n>" for repo-to-tape attribution.
+Runs on the entrant's own infrastructure throughout the 24-hour race window,
+tagging every order with client_order_id "mf1.<commit8>.<n>" for repo-to-tape
+attribution.
 
 Uses real predicted.gg OpenAPI endpoints only: GET /v1/account, GET /v1/positions,
 and POST /v1/orders (with required asset_class="crypto" and time_in_force="gtc").
-Because predicted.gg serves no market data feed (Decision 4), plug in your own external
-market price feed via PRICE_FEED_URL, REFERENCE_PRICES, or REFERENCE_PRICE (or replace
+Because predicted.gg serves no market data feed, plug in your own external market
+price feed via PRICE_FEED_URL, REFERENCE_PRICES, or REFERENCE_PRICE (or replace
 resolve_market_price below).
 
 Required environment variables (never commit keys):
@@ -31,7 +32,6 @@ from datetime import datetime, timezone
 import json
 import math
 import os
-from pathlib import Path
 import re
 import sys
 import time
@@ -40,12 +40,12 @@ from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
-COMMIT8_RE = re.compile(r"^[0-9a-f]{8}$", re.IGNORECASE)
+_COMMIT8_RE = re.compile(r"^[0-9a-f]{8}$", re.IGNORECASE)
 ASSET_CLASS = "crypto"
 TIME_IN_FORCE = "gtc"
 
 
-def required_env(*names: str) -> str:
+def env_or_throw(*names: str) -> str:
     for name in names:
         val = os.environ.get(name, "").strip()
         if val:
@@ -53,7 +53,7 @@ def required_env(*names: str) -> str:
     raise RuntimeError(f"Missing required environment variable: {' or '.join(names)}")
 
 
-def api_json(base_url: str, api_key: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+def fetch_json(base_url: str, api_key: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     url = f"{base_url.rstrip('/')}{path}"
     data = None if payload is None else json.dumps(payload).encode("utf-8")
     method = "GET" if payload is None else "POST"
@@ -98,7 +98,7 @@ def parse_reference_prices() -> dict[str, float]:
                 num = float(val)
                 if math.isfinite(num) and num > 0.0:
                     out[str(key).strip()] = num
-        return out
+            return out
     for pair in raw.split(","):
         if "=" not in pair:
             continue
@@ -169,12 +169,12 @@ def resolve_market_price(state: BotState, symbol: str, pos: PositionInfo) -> flo
 
 
 def run_step(state: BotState) -> None:
-    account = api_json(state.base_url, state.api_key, "/v1/account")
+    account = fetch_json(state.base_url, state.api_key, "/v1/account")
     equity = float(account.get("equity") or 0.0)
     if not math.isfinite(equity) or equity <= 0.0:
         raise RuntimeError("Account equity unavailable or non-positive")
 
-    pos_list = api_json(state.base_url, state.api_key, "/v1/positions")
+    pos_list = fetch_json(state.base_url, state.api_key, "/v1/positions")
     positions: dict[str, PositionInfo] = {}
     for item in pos_list.get("items", []):
         sym = str(item["symbol"])
@@ -228,7 +228,7 @@ def run_step(state: BotState) -> None:
             }
             size_desc = order_request["qty"]
 
-        accepted = api_json(state.base_url, state.api_key, "/v1/orders", payload=order_request)
+        accepted = fetch_json(state.base_url, state.api_key, "/v1/orders", payload=order_request)
         accepted_order = accepted.get("order") if isinstance(accepted.get("order"), dict) else {}
         accepted_receipt = accepted.get("receipt") if isinstance(accepted.get("receipt"), dict) else {}
         order_status = accepted_order.get("status", "accepted")
@@ -241,10 +241,10 @@ def run_step(state: BotState) -> None:
 
 
 def main() -> int:
-    base_url = os.environ.get("PREDICTED_API_URL", "").strip() or os.environ.get("CT_API_URL", "").strip() or "https://api.predicted.gg"
-    api_key = required_env("CT_API_KEY")
-    commit8 = required_env("RACE_COMMIT8").lower()
-    if not COMMIT8_RE.match(commit8):
+    base_url = (os.environ.get("PREDICTED_API_URL", "") or os.environ.get("CT_API_URL", "") or "https://api.predicted.gg").strip() or "https://api.predicted.gg"
+    api_key = env_or_throw("CT_API_KEY")
+    commit8 = env_or_throw("RACE_COMMIT8").lower()
+    if not _COMMIT8_RE.match(commit8):
         raise RuntimeError("RACE_COMMIT8 must be exactly 8 hex characters from your submitted commit SHA")
     symbols = [s.strip() for s in os.environ.get("TRADE_SYMBOLS", "BTC-USD,ETH-USD,SOL-USD").split(",") if s.strip()]
     poll_sec = max(10, int(os.environ.get("POLL_INTERVAL_SEC", "300")))
@@ -268,8 +268,8 @@ def main() -> int:
         reference_price=reference_price,
     )
     print(
-        f"Starting predicted-crypto-race-01 bot from {Path(__file__).name} "
-        f"(asset_class={ASSET_CLASS}, tif={TIME_IN_FORCE}, symbols={','.join(symbols)}, commit8={commit8})"
+        f"Starting predicted-crypto-race-01 bot (asset_class={ASSET_CLASS}, tif={TIME_IN_FORCE}, "
+        f"symbols={','.join(symbols)}, commit8={commit8}, maxPosFrac={max_pos_frac})"
     )
 
     while True:
